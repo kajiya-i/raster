@@ -1,71 +1,72 @@
+//! Demo entry point: projects the eight corners of a cube through a
+//! model-view-projection pipeline and writes the plotted points to `cube.ppm`.
+
 const std = @import("std");
-const Io = std.Io;
+const image = @import("image");
+const math = @import("raster").math;
 
-const raster = @import("raster");
+const Vec3 = math.Vec3;
+const Mat4 = math.Mat4;
 
+/// Builds the framebuffer, transforms the cube corners into screen space,
+/// plots them, and writes the result as a PPM image.
 pub fn main(init: std.process.Init) !void {
-    // Prints to stderr, unbuffered, ignoring potential errors.
-    std.debug.print("All your {s} are belong to us.\n", .{"codebase"});
+    const io = init.io;
+    const gpa = init.gpa;
 
-    // This is appropriate for anything that lives as long as the process.
-    const arena: std.mem.Allocator = init.arena.allocator();
+    const width: u32 = 640;
+    const height: u32 = 480;
 
-    // Accessing command line arguments:
-    const args = try init.minimal.args.toSlice(arena);
-    for (args) |arg| {
-        std.log.info("arg: {s}", .{arg});
+    var fb = try image.Image(.rgb).init(gpa, width, height);
+    defer fb.deinit();
+    for (fb.pixels) |*px| px.* = .{ .r = 15, .g = 15, .b = 25 };
+
+    const corners = [_]Vec3{
+        math.vec3(-1, -1, -1), math.vec3(1, -1, -1),
+        math.vec3(1, 1, -1),   math.vec3(-1, 1, -1),
+        math.vec3(-1, -1, 1),  math.vec3(1, -1, 1),
+        math.vec3(1, 1, 1),    math.vec3(-1, 1, 1),
+    };
+
+    const model = Mat4.rotationY(math.radians(30)).mul(Mat4.rotationX(math.radians(20)));
+    const view = Mat4.lookAt(math.vec3(0, 0, 5), math.vec3(0, 0, 0), math.vec3(0, 1, 0));
+    const aspect = @as(f32, @floatFromInt(width)) / @as(f32, @floatFromInt(height));
+    const proj = Mat4.perspective(math.radians(60), aspect, 0.1, 100.0);
+    const mvp = proj.mul(view).mul(model);
+
+    for (corners) |c| {
+        const clip = mvp.mulVec4(c.toVec4(1.0));
+        if (clip.w() <= 0) continue; 
+
+        const ndc_x = clip.x() / clip.w();
+        const ndc_y = clip.y() / clip.w();
+
+        const sx = (ndc_x * 0.5 + 0.5) * (@as(f32, @floatFromInt(width)));
+        const sy = (1.0 - (ndc_y * 0.5 + 0.5)) * @as(f32, @floatFromInt(height));
+
+        plotDot(&fb, sx, sy);
     }
 
-    // In order to do I/O operations need an `Io` instance.
-    const io = init.io;
-
-    // Stdout is for the actual output of your application, for example if you
-    // are implementing gzip, then only the compressed bytes should be sent to
-    // stdout, not any debugging messages.
-    var stdout_buffer: [1024]u8 = undefined;
-    var stdout_file_writer: Io.File.Writer = .init(.stdout(), io, &stdout_buffer);
-    const stdout_writer = &stdout_file_writer.interface;
-
-    try raster.printAnotherMessage(stdout_writer);
-
-    try stdout_writer.flush(); // Don't forget to flush!
+    try image.writePpm(io, gpa, "cube.ppm", fb);
+    std.debug.print("wrote cube.ppm ({d}x{d})\n", .{ width, height });
 }
 
-test "simple test" {
-    const gpa = std.testing.allocator;
-    var list: std.ArrayList(i32) = .empty;
-    defer list.deinit(gpa); // Try commenting this out and see if zig detects the memory leak!
-    try list.append(gpa, 42);
-    try std.testing.expectEqual(@as(i32, 42), list.pop());
-}
+/// Draws a 5x5 white square centered at pixel `(fx, fy)`, clipped to the
+/// framebuffer bounds.
+fn plotDot(fb: anytype, fx: f32, fy: f32) void {
+    const cx: i32 = @intFromFloat(fx);
+    const cy: i32 = @intFromFloat(fy);
+    const w: i32 = @intCast(fb.width);
+    const h: i32 = @intCast(fb.height);
 
-test "fuzz example" {
-    try std.testing.fuzz({}, testOne, .{});
-}
-
-fn testOne(context: void, smith: *std.testing.Smith) !void {
-    _ = context;
-    // Try passing `--fuzz` to `zig build test` and see if it manages to fail this test case!
-
-    const gpa = std.testing.allocator;
-    var list: std.ArrayList(u8) = .empty;
-    defer list.deinit(gpa);
-    while (!smith.eos()) switch (smith.value(enum { add_data, dup_data })) {
-        .add_data => {
-            const slice = try list.addManyAsSlice(gpa, smith.value(u4));
-            smith.bytes(slice);
-        },
-        .dup_data => {
-            if (list.items.len == 0) continue;
-            if (list.items.len > std.math.maxInt(u32)) return error.SkipZigTest;
-            const len = smith.valueRangeAtMost(u32, 1, @min(32, list.items.len));
-            const off = smith.valueRangeAtMost(u32, 0, @intCast(list.items.len - len));
-            try list.appendSlice(gpa, list.items[off..][0..len]);
-            try std.testing.expectEqualSlices(
-                u8,
-                list.items[off..][0..len],
-                list.items[list.items.len - len ..],
-            );
-        },
-    };
+    var dy: i32 = -2;
+    while (dy <= 2) : (dy += 1) {
+        var dx: i32 = -2;
+        while (dx <= 2) : (dx += 1) {
+            const px = cx + dx;
+            const py = cy + dy;
+            if (px < 0 or py < 0 or px >= w or py >= h) continue;
+            fb.at(@intCast(px), @intCast(py)).* = .{ .r = 255, .g = 255, .b = 255 };
+        }
+    }
 }
