@@ -2,11 +2,12 @@
 //! model-view-projection pipeline and writes the plotted points to `cube.ppm`.
 
 const std = @import("std");
-const image = @import("image");
-const math = @import("raster").math;
+const raster = @import("raster");
 
+const math = raster.math;
 const Vec3 = math.Vec3;
 const Mat4 = math.Mat4;
+const Framebuffer = raster.Framebuffer;
 
 /// Builds the framebuffer, transforms the cube corners into screen space,
 /// plots them, and writes the result as a PPM image.
@@ -17,9 +18,9 @@ pub fn main(init: std.process.Init) !void {
     const width: u32 = 640;
     const height: u32 = 480;
 
-    var fb = try image.Image(.rgb).init(gpa, width, height);
+    var fb = try Framebuffer.init(gpa, width, height);
     defer fb.deinit();
-    for (fb.pixels) |*px| px.* = .{ .r = 15, .g = 15, .b = 25 };
+    fb.clear(raster.rgb(15, 15, 25));
 
     const corners = [_]Vec3{
         math.vec3(-1, -1, -1), math.vec3(1, -1, -1),
@@ -28,45 +29,41 @@ pub fn main(init: std.process.Init) !void {
         math.vec3(1, 1, 1),    math.vec3(-1, 1, 1),
     };
 
+    const edges = [_][2]usize{
+        .{ 0, 1 }, .{ 1, 2 }, .{ 2, 3 }, .{ 3, 0 },
+        .{ 4, 5 }, .{ 5, 6 }, .{ 6, 7 }, .{ 7, 4 },
+        .{ 0, 4 }, .{ 1, 5 }, .{ 2, 6 }, .{ 3, 7 },
+    };
+
     const model = Mat4.rotationY(math.radians(30)).mul(Mat4.rotationX(math.radians(20)));
     const view = Mat4.lookAt(math.vec3(0, 0, 5), math.vec3(0, 0, 0), math.vec3(0, 1, 0));
     const aspect = @as(f32, @floatFromInt(width)) / @as(f32, @floatFromInt(height));
     const proj = Mat4.perspective(math.radians(60), aspect, 0.1, 100.0);
     const mvp = proj.mul(view).mul(model);
 
-    for (corners) |c| {
+    var screen: [8][2]i32 = undefined;
+    var visible: [8]bool = undefined;
+    for (corners, 0..) |c, i| {
         const clip = mvp.mulVec4(c.toVec4(1.0));
-        if (clip.w() <= 0) continue; 
-
+        if (clip.w() <= 0) {
+            visible[i] = false;
+            continue;
+        }
         const ndc_x = clip.x() / clip.w();
         const ndc_y = clip.y() / clip.w();
-
         const sx = (ndc_x * 0.5 + 0.5) * (@as(f32, @floatFromInt(width)));
         const sy = (1.0 - (ndc_y * 0.5 + 0.5)) * @as(f32, @floatFromInt(height));
-
-        plotDot(&fb, sx, sy);
+        screen[i] = .{ @intFromFloat(sx), @intFromFloat(sy) };
+        visible[i] = true;
+    }
+    const wire = raster.rgb(230, 230, 240);
+    for (edges) |e| {
+        const a = e[0];
+        const b = e[1];
+        if (!visible[a] or !visible[b]) continue;
+        raster.draw.line(&fb, screen[a][0], screen[a][1], screen[b][0], screen[b][1], wire);
     }
 
-    try image.writePpm(io, gpa, "cube.ppm", fb);
+    try fb.save(io, gpa, "cube.ppm");
     std.debug.print("wrote cube.ppm ({d}x{d})\n", .{ width, height });
-}
-
-/// Draws a 5x5 white square centered at pixel `(fx, fy)`, clipped to the
-/// framebuffer bounds.
-fn plotDot(fb: anytype, fx: f32, fy: f32) void {
-    const cx: i32 = @intFromFloat(fx);
-    const cy: i32 = @intFromFloat(fy);
-    const w: i32 = @intCast(fb.width);
-    const h: i32 = @intCast(fb.height);
-
-    var dy: i32 = -2;
-    while (dy <= 2) : (dy += 1) {
-        var dx: i32 = -2;
-        while (dx <= 2) : (dx += 1) {
-            const px = cx + dx;
-            const py = cy + dy;
-            if (px < 0 or py < 0 or px >= w or py >= h) continue;
-            fb.at(@intCast(px), @intCast(py)).* = .{ .r = 255, .g = 255, .b = 255 };
-        }
-    }
 }
