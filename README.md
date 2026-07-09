@@ -11,3 +11,13 @@ raster/
     ├── root.zig
     └── main.zig
 ```
+
+## Execute
+
+```sh
+zig build run
+```
+
+```sh
+display cube.ppm
+```
