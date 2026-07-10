@@ -1,16 +1,14 @@
 # Rasterizer
 
-## Planned
+## Samples
+### Phase 1: Dot
+![Dot](./samples/dot.png)
 
-```
-raster/
-├── build.zig
-├── build.zig.zon
-└── src/
-    ├── math.zig
-    ├── root.zig
-    └── main.zig
-```
+### Phase 2: Cube
+![Cube](./samples/cube.png)
+
+### Phase 3: Triangle
+![Triangle](./samples/triangle.png)
 
 ## Execute
 
