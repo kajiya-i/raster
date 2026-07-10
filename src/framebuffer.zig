@@ -24,7 +24,7 @@ pub const Framebuffer = struct {
         self.color.deinit();
     }
 
-    pub fn width(self: *Framebuffer) void {
+    pub fn width(self: Framebuffer) u32 {
         return self.color.width;
     }
     pub fn height(self: Framebuffer) u32 {

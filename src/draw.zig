@@ -2,6 +2,8 @@ const fb_mod = @import("framebuffer.zig");
 const Framebuffer = fb_mod.Framebuffer;
 const Color = fb_mod.Color;
 
+pub const Vert = struct { x: f32, y: f32, z: f32 };
+
 pub fn line(fb: *Framebuffer, x0: i32, y0: i32, x1: i32, y1: i32, c: Color) void {
     var x = x0;
     var y = y0;
@@ -27,6 +29,47 @@ pub fn line(fb: *Framebuffer, x0: i32, y0: i32, x1: i32, y1: i32, c: Color) void
     }
 }
 
+fn edge(ax: f32, ay: f32, bx: f32, by: f32, px: f32, py: f32) f32 {
+    return (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+}
+
+pub fn triangle(fb: *Framebuffer, a: Vert, b: Vert, c: Vert, color: Color) void {
+    const area = edge(a.x, a.y, b.x, b.y, c.x, c.y);
+    if (area == 0) return;
+
+    const fw: i32 = @intCast(fb.width());
+    const fh: i32 = @intCast(fb.height());
+    var min_x: i32 = @intFromFloat(@floor(@min(a.x, @min(b.x, c.x))));
+    var max_x: i32 = @intFromFloat(@ceil(@max(a.x, @max(b.x, c.x))));
+    var min_y: i32 = @intFromFloat(@floor(@min(a.y, @min(b.y, c.y))));
+    var max_y: i32 = @intFromFloat(@ceil(@max(a.y, @max(b.y, c.y))));
+    min_x = @max(min_x, 0);
+    min_y = @max(min_y, 0);
+    max_x = @min(max_x, fw - 1);
+    max_y = @min(max_y, fh - 1);
+
+    var y: i32 = min_y;
+    while (y <= max_y) : (y += 1) {
+        var x: i32 = min_x;
+        while (x <= max_x) : (x += 1) {
+            const px = @as(f32, @floatFromInt(x)) + 0.5;
+            const py = @as(f32, @floatFromInt(y)) + 0.5;
+
+            const w0 = edge(b.x, b.y, c.x, c.y, px, py) / area;
+            const w1 = edge(c.x, c.y, a.x, a.y, px, py) / area;
+            const w2 = edge(a.x, a.y, b.x, b.y, px, py) / area;
+            if (w0 < 0 or w1 < 0 or w2 < 0) continue;
+
+            const z = w0 * a.z + w1 * b.z + w2 * c.z;
+            const idx = @as(usize, @intCast(y)) * @as(usize, fb.width()) + @as(usize, @intCast(x));
+            if (z < fb.depth[idx]) {
+                fb.depth[idx] = z;
+                fb.setPixel(x, y, color);
+            }
+        }
+    }
+}
+
 test "line draws both endpoints" {
     const std = @import("std");
     var fb = try Framebuffer.init(std.testing.allocator, 16, 16);
@@ -37,4 +80,18 @@ test "line draws both endpoints" {
 
     try std.testing.expectEqual(@as(u8, 255), fb.color.at(2, 2).r);
     try std.testing.expectEqual(@as(u8, 255), fb.color.at(10, 6).r);
+}
+
+test "triangle fills interior and respects depth" {
+    const std = @import("std");
+    var fb = try Framebuffer.init(std.testing.allocator, 8, 8);
+    defer fb.deinit();
+    fb.clear(.{ .r = 0, .g = 0, .b = 0 });
+
+    triangle(&fb, .{ .x = 1, .y = 1, .z = 0 }, .{ .x = 6, .y = 1, .z = 0 }, .{ .x = 1, .y = 6, .z = 0 }, .{ .r = 255, .g = 0, .b = 0 });
+    try std.testing.expectEqual(@as(u8, 255), fb.color.at(2, 2).r);
+
+    triangle(&fb, .{ .x = 1, .y = 1, .z = 0.5 }, .{ .x = 6, .y = 1, .z = 0.5 }, .{ .x = 1, .y = 6, .z = 0.5 }, .{ .r = 0, .g = 0, .b = 255 });
+    try std.testing.expectEqual(@as(u8, 255), fb.color.at(2, 2).r);
+    try std.testing.expectEqual(@as(u8, 0), fb.color.at(2, 2).b);
 }
