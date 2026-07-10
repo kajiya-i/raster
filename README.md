@@ -15,7 +15,3 @@
 ```sh
 zig build run
 ```
-
-```sh
-display cube.ppm
-```
