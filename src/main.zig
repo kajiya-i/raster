@@ -1,6 +1,3 @@
-//! Demo entry point: projects the eight corners of a cube through a
-//! model-view-projection pipeline and writes the plotted points to `cube.ppm`.
-
 const std = @import("std");
 const raster = @import("raster");
 
@@ -8,9 +5,8 @@ const math = raster.math;
 const Vec3 = math.Vec3;
 const Mat4 = math.Mat4;
 const Framebuffer = raster.Framebuffer;
+const Vert = raster.draw.Vert;
 
-/// Builds the framebuffer, transforms the cube corners into screen space,
-/// plots them, and writes the result as a PPM image.
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const gpa = init.gpa;
@@ -29,10 +25,14 @@ pub fn main(init: std.process.Init) !void {
         math.vec3(1, 1, 1),    math.vec3(-1, 1, 1),
     };
 
-    const edges = [_][2]usize{
-        .{ 0, 1 }, .{ 1, 2 }, .{ 2, 3 }, .{ 3, 0 },
-        .{ 4, 5 }, .{ 5, 6 }, .{ 6, 7 }, .{ 7, 4 },
-        .{ 0, 4 }, .{ 1, 5 }, .{ 2, 6 }, .{ 3, 7 },
+    const Face = struct { idx: [4]usize, color: raster.Color };
+    const faces = [_]Face{
+        .{ .idx = .{ 4, 5, 6, 7 }, .color = raster.rgb(220, 80, 80) },
+        .{ .idx = .{ 1, 0, 3, 2 }, .color = raster.rgb(80, 200, 90) },
+        .{ .idx = .{ 0, 4, 7, 3 }, .color = raster.rgb(90, 120, 230) },
+        .{ .idx = .{ 5, 1, 2, 6 }, .color = raster.rgb(230, 200, 80) },
+        .{ .idx = .{ 3, 7, 6, 2 }, .color = raster.rgb(90, 210, 210) },
+        .{ .idx = .{ 0, 1, 5, 4 }, .color = raster.rgb(210, 100, 200) },
     };
 
     const model = Mat4.rotationY(math.radians(30)).mul(Mat4.rotationX(math.radians(20)));
@@ -41,27 +41,37 @@ pub fn main(init: std.process.Init) !void {
     const proj = Mat4.perspective(math.radians(60), aspect, 0.1, 100.0);
     const mvp = proj.mul(view).mul(model);
 
-    var screen: [8][2]i32 = undefined;
-    var visible: [8]bool = undefined;
+    const fwf = @as(f32, @floatFromInt(width));
+    const fhf = @as(f32, @floatFromInt(height));
+
+    var pts: [8]Vert = undefined;
+    var ok: [8]bool = undefined;
     for (corners, 0..) |c, i| {
         const clip = mvp.mulVec4(c.toVec4(1.0));
         if (clip.w() <= 0) {
-            visible[i] = false;
+            ok[i] = false;
             continue;
         }
-        const ndc_x = clip.x() / clip.w();
-        const ndc_y = clip.y() / clip.w();
-        const sx = (ndc_x * 0.5 + 0.5) * (@as(f32, @floatFromInt(width)));
-        const sy = (1.0 - (ndc_y * 0.5 + 0.5)) * @as(f32, @floatFromInt(height));
-        screen[i] = .{ @intFromFloat(sx), @intFromFloat(sy) };
-        visible[i] = true;
+        const inv_w = 1.0 / clip.w();
+        const ndc_x = clip.x() * inv_w;
+        const ndc_y = clip.y() * inv_w;
+        const ndc_z = clip.z() * inv_w;
+        pts[i] = .{
+            .x = (ndc_x * 0.5 + 0.5) * fwf,
+            .y = (1.0 - (ndc_y * 0.5 + 0.5)) * fhf,
+            .z = ndc_z,
+        };
+        ok[i] = true;
     }
-    const wire = raster.rgb(230, 230, 240);
-    for (edges) |e| {
-        const a = e[0];
-        const b = e[1];
-        if (!visible[a] or !visible[b]) continue;
-        raster.draw.line(&fb, screen[a][0], screen[a][1], screen[b][0], screen[b][1], wire);
+
+    for (faces) |f| {
+        const v0 = f.idx[0];
+        const v1 = f.idx[1];
+        const v2 = f.idx[2];
+        const v3 = f.idx[3];
+        if (!ok[v0] or !ok[v1] or !ok[v2] or !ok[v3]) continue;
+        raster.draw.triangle(&fb, pts[v0], pts[v1], pts[v2], f.color);
+        raster.draw.triangle(&fb, pts[v0], pts[v2], pts[v3], f.color);
     }
 
     try fb.save(io, gpa, "cube.ppm");
