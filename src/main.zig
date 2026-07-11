@@ -8,7 +8,7 @@ const Mat4 = math.Mat4;
 const Framebuffer = raster.Framebuffer;
 const Vert = raster.draw.Vert;
 
-fn renderCube(fb: *Framebuffer, angle_y: f32) void {
+fn renderCube(fb: *Framebuffer, angle_x: f32, angle_y: f32) void {
     fb.clear(raster.rgb(15, 15, 25));
 
     const corners = [_]Vec3{
@@ -31,7 +31,7 @@ fn renderCube(fb: *Framebuffer, angle_y: f32) void {
     const w: f32 = @floatFromInt(fb.width());
     const h: f32 = @floatFromInt(fb.height());
 
-    const model = Mat4.rotationY(angle_y).mul(Mat4.rotationX(math.radians(20)));
+    const model = Mat4.rotationY(angle_y).mul(Mat4.rotationX(angle_x));
     const view = Mat4.lookAt(math.vec3(0, 0, 5), math.vec3(0, 0, 0), math.vec3(0, 1, 0));
     const proj = Mat4.perspective(math.radians(60), w / h, 0.1, 100.0);
     const mvp = proj.mul(view).mul(model);
@@ -75,12 +75,39 @@ pub fn main(init: std.process.Init) !void {
  
     var win = try window_mod.Window.init("raster software renderer", width, height);
     defer win.deinit();
- 
-    var angle: f32 = 0;
-    while (!win.shouldClose()) {
-        renderCube(&fb, angle);
+
+    var angle_x: f32 = math.radians(20);
+    var angle_y: f32 = 0;
+    var auto_rotate = true;
+    const speed: f32 = 0.04;
+
+    while (true) {
+        const input = win.pollInput();
+        if (input.quit) break;
+        if (input.toggle_pause) auto_rotate = !auto_rotate;
+
+        var manual = false;
+        if (input.left) {
+            angle_y -= speed;
+            manual = true;
+        }
+        if (input.right) {
+            angle_y += speed;
+            manual = true;
+        }
+        if (input.up) {
+            angle_x -= speed;
+            manual = true;
+        }
+        if (input.down) {
+            angle_x += speed;
+            manual = true;
+        }
+
+        if (auto_rotate and !manual) angle_y += 0.02;
+
+        renderCube(&fb, angle_x, angle_y);
         win.present(fb);
-        win.delay(16);
-        angle += 0.02;
+        win.delay(16);   
     }
 }

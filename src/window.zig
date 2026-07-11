@@ -7,6 +7,15 @@ const c = @cImport({
     @cInclude("SDL3/SDL.h");
 });
 
+pub const Input = struct {
+    quit: bool = false,
+    left: bool = false,
+    right: bool = false,
+    up: bool = false,
+    down: bool = false,
+    toggle_pause: bool = false,
+};
+
 pub const Window = struct {
     window: *c.SDL_Window,
     renderer: *c.SDL_Renderer,
@@ -68,13 +77,28 @@ pub const Window = struct {
         _ = c.SDL_RenderPresent(self.renderer);
     }
 
-    pub fn shouldClose(self: *Window) bool {
+    pub fn pollInput (self: *Window) Input {
         _ = self;
+        var input = Input{};
+
         var ev: c.SDL_Event = undefined;
         while (c.SDL_PollEvent(&ev)) {
-            if (ev.type == c.SDL_EVENT_QUIT) return true;
+            if (ev.type == c.SDL_EVENT_QUIT) {
+                input.quit = true;
+            } else if (ev.type == c.SDL_EVENT_KEY_DOWN) {
+                if (!ev.key.repeat and ev.key.scancode == c.SDL_SCANCODE_SPACE) {
+                    input.toggle_pause = true;
+                }
+            }
         }
-        return false;
+
+        const keys = c.SDL_GetKeyboardState(null);
+        input.left = keys[c.SDL_SCANCODE_LEFT] or keys[c.SDL_SCANCODE_A];
+        input.right = keys[c.SDL_SCANCODE_RIGHT] or keys[c.SDL_SCANCODE_D];
+        input.up = keys[c.SDL_SCANCODE_UP] or keys[c.SDL_SCANCODE_W];
+        input.down = keys[c.SDL_SCANCODE_DOWN] or keys[c.SDL_SCANCODE_S];
+
+        return input;
     }
 
     pub fn delay(self: *Window, ms: u32) void {
