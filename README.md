@@ -13,6 +13,9 @@
 ### Phase 4: Texture
 ![Texture](./samples/texture.png)
 
+### Phase 5: Lighting
+![Lighting](./samples/lighting.png)
+
 ## Execute
 
 ```sh
