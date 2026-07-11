@@ -16,6 +16,9 @@
 ### Phase 5: Lighting
 ![Lighting](./samples/lighting.png)
 
+### Phase 6: Mesh
+![Mesh](./samples/mesh.png)
+
 ## Execute
 
 ```sh
