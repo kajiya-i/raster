@@ -73,13 +73,14 @@ pub fn main(init: std.process.Init) !void {
     var fb = try Framebuffer.init(gpa, width, height);
     defer fb.deinit();
  
-    renderCube(&fb, math.radians(30));
- 
     var win = try window_mod.Window.init("raster software renderer", width, height);
     defer win.deinit();
  
+    var angle: f32 = 0;
     while (!win.shouldClose()) {
+        renderCube(&fb, angle);
         win.present(fb);
         win.delay(16);
+        angle += 0.02;
     }
 }
