@@ -7,8 +7,8 @@ const math = raster.math;
 const Vec3 = math.Vec3;
 const Mat4 = math.Mat4;
 const Framebuffer = raster.Framebuffer;
-const Vert = raster.draw.Vert;
-const TexVert = raster.draw.TexVert;
+const Mesh = raster.Mesh;
+const Transform = raster.Transform;
 
 fn makeChecker(allocator: std.mem.Allocator, size: u32, cells: u32) !image.Image(.rgb) {
     var tex = try image.Image(.rgb).init(allocator, size, size);
@@ -57,73 +57,36 @@ fn loadTexture(io: std.Io, allocator: std.mem.Allocator, path: ?[]const u8) !ima
     return makeChecker(allocator, 256, 8);
 }
 
-fn renderCube(fb: *Framebuffer, tex: image.Image(.rgb), angle_x: f32, angle_y: f32) void {
+const Object = struct {
+    transform: Transform,
+    spin: f32,
+};
+
+fn renderScene(
+    fb: *Framebuffer,
+    mesh: Mesh,
+    tex: image.Image(.rgb),
+    objects: []const Object,
+    global_x: f32,
+    global_y: f32,
+) void {
     fb.clear(raster.rgb(15, 15, 25));
-
-    const corners = [_]Vec3{
-        math.vec3(-1, -1, -1), math.vec3(1, -1, -1),
-        math.vec3(1, 1, -1),   math.vec3(-1, 1, -1),
-        math.vec3(-1, -1, 1),  math.vec3(1, -1, 1),
-        math.vec3(1, 1, 1),    math.vec3(-1, 1, 1),
-    };
-
-    // 各面は4頂点＋外向き法線（モデル空間）。頂点順に UV (0,0)(1,0)(1,1)(0,1) を対応。
-    const Face = struct { idx: [4]usize, normal: Vec3 };
-    const faces = [_]Face{
-        .{ .idx = .{ 4, 5, 6, 7 }, .normal = math.vec3(0, 0, 1) }, // 前
-        .{ .idx = .{ 1, 0, 3, 2 }, .normal = math.vec3(0, 0, -1) }, // 後
-        .{ .idx = .{ 0, 4, 7, 3 }, .normal = math.vec3(-1, 0, 0) }, // 左
-        .{ .idx = .{ 5, 1, 2, 6 }, .normal = math.vec3(1, 0, 0) }, // 右
-        .{ .idx = .{ 3, 7, 6, 2 }, .normal = math.vec3(0, 1, 0) }, // 上
-        .{ .idx = .{ 0, 1, 5, 4 }, .normal = math.vec3(0, -1, 0) }, // 下
-    };
-    const uvs = [4][2]f32{ .{ 0, 0 }, .{ 1, 0 }, .{ 1, 1 }, .{ 0, 1 } };
-
-    const light_dir = math.vec3(0.4, 0.9, 0.5).normalize();
-    const ambient: f32 = 0.25;
 
     const w: f32 = @floatFromInt(fb.width());
     const h: f32 = @floatFromInt(fb.height());
 
-    const model = Mat4.rotationY(angle_y).mul(Mat4.rotationX(angle_x));
-    const view = Mat4.lookAt(math.vec3(0, 0, 5), math.vec3(0, 0, 0), math.vec3(0, 1, 0));
+    const view = Mat4.lookAt(math.vec3(0, 1.5, 9), math.vec3(0, 0, 0), math.vec3(0, 1, 0));
     const proj = Mat4.perspective(math.radians(60), w / h, 0.1, 100.0);
-    const mvp = proj.mul(view).mul(model);
+    const vp = proj.mul(view);
 
-    const P = struct { x: f32, y: f32, z: f32, iw: f32 };
-    var pts: [8]P = undefined;
-    var ok: [8]bool = undefined;
-    for (corners, 0..) |cn, i| {
-        const clip = mvp.mulVec4(cn.toVec4(1.0));
-        if (clip.w() <= 0) {
-            ok[i] = false;
-            continue;
-        }
-        const inv_w = 1.0 / clip.w();
-        pts[i] = .{
-            .x = (clip.x() * inv_w * 0.5 + 0.5) * w,
-            .y = (1.0 - (clip.y() * inv_w * 0.5 + 0.5)) * h,
-            .z = clip.z() * inv_w,
-            .iw = inv_w,
-        };
-        ok[i] = true;
-    }
+    const global = Mat4.rotationY(global_y).mul(Mat4.rotationX(global_x));
 
-    for (faces) |f| {
-        if (!ok[f.idx[0]] or !ok[f.idx[1]] or !ok[f.idx[2]] or !ok[f.idx[3]]) continue;
+    const light_dir = math.vec3(0.4, 0.9, 0.5).normalize();
+    const ambient: f32 = 0.25;
 
-        // 面法線をモデル回転で世界空間へ移し、光との内積で明るさを決める（ランバート）。
-        const n = model.mulVec4(f.normal.toVec4(0)).xyz().normalize();
-        const diffuse = @max(0.0, n.dot(light_dir));
-        const intensity = ambient + (1.0 - ambient) * diffuse;
-
-        var tv: [4]TexVert = undefined;
-        for (0..4) |k| {
-            const p = pts[f.idx[k]];
-            tv[k] = .{ .x = p.x, .y = p.y, .z = p.z, .inv_w = p.iw, .u = uvs[k][0], .v = uvs[k][1] };
-        }
-        raster.draw.triangleTextured(fb, tv[0], tv[1], tv[2], tex, intensity);
-        raster.draw.triangleTextured(fb, tv[0], tv[2], tv[3], tex, intensity);
+    for (objects) |obj| {
+        const model = global.mul(obj.transform.matrix());
+        raster.draw.drawMesh(fb, mesh, model, vp, tex, light_dir, ambient);
     }
 }
 
@@ -138,44 +101,44 @@ pub fn main(init: std.process.Init) !void {
     var fb = try Framebuffer.init(gpa, width, height);
     defer fb.deinit();
 
+    var cube = try Mesh.cube(gpa);
+    defer cube.deinit();
+
     const tex_path: ?[]const u8 = if (args.len >= 2) args[1] else null;
     var tex = try loadTexture(io, gpa, tex_path);
     defer tex.deinit();
 
+    var objects = [_]Object{
+        .{ .transform = .{ .position = math.vec3(-3, 0, 0), .scale = math.vec3(0.8, 0.8, 0.8) }, .spin = 0.7 },
+        .{ .transform = .{ .position = math.vec3(0, 0, 0) }, .spin = 1.0},
+        .{ .transform = .{ .position = math.vec3(3, 0, 0), .scale = math.vec3(1.2, 1.2, 1.2) }, .spin = 1.4 },
+    };
+
     var win = try window_mod.Window.init("raster software renderer", width, height);
     defer win.deinit();
 
-    var angle_x: f32 = math.radians(20);
-    var angle_y: f32 = 0;
-    var auto_rotate = true;
+    var global_x: f32 = math.radians(15);
+    var global_y: f32 = 0;
+    var auto_spin = true;
     const speed: f32 = 0.04;
 
     while (true) {
         const input = win.pollInput();
         if (input.quit) break;
-        if (input.toggle_pause) auto_rotate = !auto_rotate;
+        if (input.toggle_pause) auto_spin = !auto_spin;
 
-        var manual = false;
-        if (input.left) {
-            angle_y -= speed;
-            manual = true;
-        }
-        if (input.right) {
-            angle_y += speed;
-            manual = true;
-        }
-        if (input.up) {
-            angle_x -= speed;
-            manual = true;
-        }
-        if (input.down) {
-            angle_x += speed;
-            manual = true;
+        if (input.left) global_y -= speed;
+        if (input.right) global_y += speed;
+        if (input.up) global_x -= speed;
+        if (input.down) global_x += speed;
+
+        if (auto_spin) {
+            for (&objects) |*obj| {
+                obj.transform.rotation.v[1] += obj.spin * 0.02;
+            }
         }
 
-        if (auto_rotate and !manual) angle_y += 0.02;
-
-        renderCube(&fb, tex, angle_x, angle_y);
+        renderScene(&fb, cube, tex, &objects, global_x, global_y);
         win.present(fb);
         win.delay(16);
     }

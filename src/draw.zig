@@ -1,5 +1,11 @@
 const std = @import("std");
 const image = @import("image");
+const math = @import("math.zig");
+const Mat4 = math.Mat4;
+const Vec3 = math.Vec3;
+const mesh_mod = @import("mesh.zig");
+const Mesh = mesh_mod.Mesh;
+const Vertex = mesh_mod.Vertex;
 const fb_mod = @import("framebuffer.zig");
 const Framebuffer = fb_mod.Framebuffer;
 const Color = fb_mod.Color;
@@ -147,30 +153,75 @@ pub fn triangleTextured(fb: *Framebuffer, a: TexVert, b: TexVert, c: TexVert, te
     }
 }
 
+pub fn project(v: Vertex, mvp: Mat4, w: f32, h: f32) ?TexVert {
+    const clip = mvp.mulVec4(v.pos.toVec4(1.0));
+    if (clip.w() <= 0) return null;
+    const inv_w = 1.0 / clip.w();
+    return .{
+        .x = (clip.x() * inv_w * 0.5 + 0.5) * w,
+        .y = (1.0 - (clip.y() * inv_w * 0.5 + 0.5)) * h,
+        .z = clip.z() * inv_w,
+        .inv_w = inv_w,
+        .u = v.uv.x(),
+        .v = v.uv.y(),
+    };
+}
+
+pub fn drawMesh(
+    fb: *Framebuffer,
+    mesh: Mesh,
+    model: Mat4,
+    vp: Mat4,
+    tex: image.Image(.rgb),
+    light_dir: Vec3,
+    ambient: f32,
+) void {
+    const mvp = vp.mul(model);
+    const w: f32 = @floatFromInt(fb.width());
+    const h: f32 = @floatFromInt(fb.height());
+    
+    var tri: usize = 0;
+    while (tri < mesh.indices.len) : (tri += 3) {
+        const v0 = mesh.vertices[mesh.indices[tri + 0]];
+        const v1 = mesh.vertices[mesh.indices[tri + 1]];
+        const v2 = mesh.vertices[mesh.indices[tri + 2]];
+
+        const n = model.mulVec4(v0.normal.toVec4(0)).xyz().normalize();
+        const diffuse = @max(0.0, n.dot(light_dir));
+        const intensity = ambient + (1.0 - ambient) * diffuse;
+
+        const a = project(v0, mvp, w, h) orelse continue;
+        const b = project(v1, mvp, w, h) orelse continue;
+        const c = project(v2, mvp, w, h) orelse continue;
+
+        triangleTextured(fb, a, b, c, tex, intensity);
+    }
+}
+
 test "line draws both endpoints" {
     var fb = try Framebuffer.init(std.testing.allocator, 16, 16);
     defer fb.deinit();
     fb.clear(.{ .r = 0, .g = 0, .b = 0 });
-
+ 
     line(&fb, 2, 2, 10, 6, .{ .r = 255, .g = 255, .b = 255 });
-
+ 
     try std.testing.expectEqual(@as(u8, 255), fb.color.at(2, 2).r);
     try std.testing.expectEqual(@as(u8, 255), fb.color.at(10, 6).r);
 }
-
+ 
 test "triangle fills interior and respects depth" {
     var fb = try Framebuffer.init(std.testing.allocator, 8, 8);
     defer fb.deinit();
     fb.clear(.{ .r = 0, .g = 0, .b = 0 });
-
+ 
     triangle(&fb, .{ .x = 1, .y = 1, .z = 0 }, .{ .x = 6, .y = 1, .z = 0 }, .{ .x = 1, .y = 6, .z = 0 }, .{ .r = 255, .g = 0, .b = 0 });
     try std.testing.expectEqual(@as(u8, 255), fb.color.at(2, 2).r);
-
+ 
     triangle(&fb, .{ .x = 1, .y = 1, .z = 0.5 }, .{ .x = 6, .y = 1, .z = 0.5 }, .{ .x = 1, .y = 6, .z = 0.5 }, .{ .r = 0, .g = 0, .b = 255 });
     try std.testing.expectEqual(@as(u8, 255), fb.color.at(2, 2).r);
     try std.testing.expectEqual(@as(u8, 0), fb.color.at(2, 2).b);
 }
-
+ 
 test "sample reads texel" {
     var tex = try image.Image(.rgb).init(std.testing.allocator, 2, 2);
     defer tex.deinit();
