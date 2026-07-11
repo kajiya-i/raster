@@ -93,7 +93,20 @@ fn sample(tex: image.Image(.rgb), u: f32, v: f32) Color {
     return tex.pixels[ty * tex.width + tx];
 }
 
-pub fn triangleTextured(fb: *Framebuffer, a: TexVert, b: TexVert, c: TexVert,  tex: image.Image(.rgb)) void {
+fn shade(c: Color, intensity: f32) Color {
+    return .{
+        .r = shadeChannel(c.r, intensity),
+        .g = shadeChannel(c.g, intensity),
+        .b = shadeChannel(c.b, intensity),
+    };
+}
+
+fn shadeChannel(ch: u8, intensity: f32) u8 {
+    const v = @as(f32, @floatFromInt(ch)) * intensity;
+    return @intFromFloat(std.math.clamp(v, 0.0, 255.0));
+}
+
+pub fn triangleTextured(fb: *Framebuffer, a: TexVert, b: TexVert, c: TexVert, tex: image.Image(.rgb), intensity: f32) void {
     const area = edge(a.x, a.y, b.x, b.y, c.x, c.y);
     if (area == 0) return;
 
@@ -129,10 +142,10 @@ pub fn triangleTextured(fb: *Framebuffer, a: TexVert, b: TexVert, c: TexVert,  t
             const v = (w0 * a.v * a.inv_w + w1 * b.v * b.inv_w + w2 * c.v * c.inv_w) / iw;
 
             fb.depth[idx] = z;
-            fb.setPixel(x, y, sample(tex, u, v));
+            fb.setPixel(x, y, shade(sample(tex, u, v), intensity));
         }
     }
-} 
+}
 
 test "line draws both endpoints" {
     var fb = try Framebuffer.init(std.testing.allocator, 16, 16);
@@ -160,6 +173,7 @@ test "triangle fills interior and respects depth" {
 
 test "sample reads texel" {
     var tex = try image.Image(.rgb).init(std.testing.allocator, 2, 2);
+    defer tex.deinit();
     tex.at(0, 0).* = .{ .r = 10, .g = 0, .b = 0 };
     tex.at(1, 1).* = .{ .r = 40, .g = 0, .b = 0 };
     try std.testing.expectEqual(@as(u8, 10), sample(tex, 0.0, 0.0).r);
