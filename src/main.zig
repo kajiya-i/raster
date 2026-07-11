@@ -1,5 +1,6 @@
 const std = @import("std");
 const raster = @import("raster");
+const image = @import("image");
 const window_mod = @import("window.zig");
 
 const math = raster.math;
@@ -7,8 +8,26 @@ const Vec3 = math.Vec3;
 const Mat4 = math.Mat4;
 const Framebuffer = raster.Framebuffer;
 const Vert = raster.draw.Vert;
+const TexVert = raster.draw.TexVert;
 
-fn renderCube(fb: *Framebuffer, angle_x: f32, angle_y: f32) void {
+fn makeChecker(allocator: std.mem.Allocator, size: u32, cells: u32) !image.Image(.rgb) {
+    var tex = try image.Image(.rgb).init(allocator, size, size);
+    const cell = size / cells;
+    var y: u32 = 0;
+    while (y < size) : (y += 1) {
+        var x: u32 = 0;
+        while (x < size) : (x += 1) {
+            const on = ((x / cell) + (y / cell)) % 2 == 0;
+            tex.at(x, y).* = if (on)
+                .{ .r = 230, .g = 230, .b = 240 }
+            else
+                .{ .r = 40, .g = 40, .b = 70 };
+        }
+    }
+    return tex;
+}
+
+fn renderCube(fb: *Framebuffer, tex: image.Image(.rgb), angle_x: f32, angle_y: f32) void {
     fb.clear(raster.rgb(15, 15, 25));
 
     const corners = [_]Vec3{
@@ -18,15 +37,15 @@ fn renderCube(fb: *Framebuffer, angle_x: f32, angle_y: f32) void {
         math.vec3(1, 1, 1),    math.vec3(-1, 1, 1),
     };
 
-    const Face = struct { idx: [4]usize, color: raster.Color };
-    const faces = [_]Face{
-        .{ .idx = .{ 4, 5, 6, 7 }, .color = raster.rgb(220, 80, 80) },
-        .{ .idx = .{ 1, 0, 3, 2 }, .color = raster.rgb(80, 200, 90) },
-        .{ .idx = .{ 0, 4, 7, 3 }, .color = raster.rgb(90, 120, 230) },
-        .{ .idx = .{ 5, 1, 2, 6 }, .color = raster.rgb(230, 200, 80) },
-        .{ .idx = .{ 3, 7, 6, 2 }, .color = raster.rgb(90, 210, 210) },
-        .{ .idx = .{ 0, 1, 5, 4 }, .color = raster.rgb(210, 100, 200) },
+    const faces = [_][4]usize{
+        .{ 4, 5, 6, 7 },
+        .{ 1, 0, 3, 2 },
+        .{ 0, 4, 7, 3 },
+        .{ 5, 1, 2, 6 },
+        .{ 3, 7, 6, 2 },
+        .{ 0, 1, 5, 4 },
     };
+    const uvs = [4][2]f32{ .{ 0, 0 }, .{ 1, 0 }, .{ 1, 1 }, .{ 0, 1 } };
 
     const w: f32 = @floatFromInt(fb.width());
     const h: f32 = @floatFromInt(fb.height());
@@ -36,7 +55,8 @@ fn renderCube(fb: *Framebuffer, angle_x: f32, angle_y: f32) void {
     const proj = Mat4.perspective(math.radians(60), w / h, 0.1, 100.0);
     const mvp = proj.mul(view).mul(model);
 
-    var pts: [8]Vert = undefined;
+    const P = struct { x: f32, y: f32, z: f32, iw: f32 };
+    var pts: [8]P = undefined;
     var ok: [8]bool = undefined;
     for (corners, 0..) |cn, i| {
         const clip = mvp.mulVec4(cn.toVec4(1.0));
@@ -49,18 +69,20 @@ fn renderCube(fb: *Framebuffer, angle_x: f32, angle_y: f32) void {
             .x = (clip.x() * inv_w * 0.5 + 0.5) * w,
             .y = (1.0 - (clip.y() * inv_w * 0.5 + 0.5)) * h,
             .z = clip.z() * inv_w,
+            .iw = inv_w,
         };
         ok[i] = true;
     }
  
     for (faces) |f| {
-        const v0 = f.idx[0];
-        const v1 = f.idx[1];
-        const v2 = f.idx[2];
-        const v3 = f.idx[3];
-        if (!ok[v0] or !ok[v1] or !ok[v2] or !ok[v3]) continue;
-        raster.draw.triangle(fb, pts[v0], pts[v1], pts[v2], f.color);
-        raster.draw.triangle(fb, pts[v0], pts[v2], pts[v3], f.color);
+        if (!ok[f[0]] or !ok[f[1]] or !ok[f[2]] or !ok[f[3]]) continue;
+        var tv: [4]TexVert = undefined;
+        for (0..4) |k| {
+            const p = pts[f[k]];
+            tv[k] = .{ .x = p.x, .y = p.y, .z = p.z, .inv_w = p.iw, .u = uvs[k][0], .v = uvs[k][1] };
+        }
+        raster.draw.triangleTextured(fb, tv[0], tv[1], tv[2], tex);
+        raster.draw.triangleTextured(fb, tv[0], tv[2], tv[3], tex);
     }
 }
 
@@ -72,6 +94,9 @@ pub fn main(init: std.process.Init) !void {
  
     var fb = try Framebuffer.init(gpa, width, height);
     defer fb.deinit();
+
+    var tex = try makeChecker(gpa, 256, 8);
+    defer tex.deinit();
  
     var win = try window_mod.Window.init("raster software renderer", width, height);
     defer win.deinit();
@@ -106,7 +131,7 @@ pub fn main(init: std.process.Init) !void {
 
         if (auto_rotate and !manual) angle_y += 0.02;
 
-        renderCube(&fb, angle_x, angle_y);
+        renderCube(&fb, tex, angle_x, angle_y);
         win.present(fb);
         win.delay(16);   
     }

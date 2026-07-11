@@ -35,6 +35,7 @@ pub fn build(b: *std.Build) void {
             .link_libc = true,
             .imports = &.{
                 .{ .name = "raster", .module = raster_mod },
+                .{ .name = "image", .module = image_mod },
             },
         }),
     });

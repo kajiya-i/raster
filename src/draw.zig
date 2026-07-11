@@ -1,8 +1,19 @@
+const std = @import("std");
+const image = @import("image");
 const fb_mod = @import("framebuffer.zig");
 const Framebuffer = fb_mod.Framebuffer;
 const Color = fb_mod.Color;
 
 pub const Vert = struct { x: f32, y: f32, z: f32 };
+
+pub const TexVert = struct {
+    x: f32,
+    y: f32,
+    z: f32,
+    inv_w: f32,
+    u: f32,
+    v: f32,
+};
 
 pub fn line(fb: *Framebuffer, x0: i32, y0: i32, x1: i32, y1: i32, c: Color) void {
     var x = x0;
@@ -70,8 +81,60 @@ pub fn triangle(fb: *Framebuffer, a: Vert, b: Vert, c: Vert, color: Color) void 
     }
 }
 
+fn sample(tex: image.Image(.rgb), u: f32, v: f32) Color {
+    const uu = std.math.clamp(u, 0.0, 1.0);
+    const vv = std.math.clamp(v, 0.0, 1.0);
+    const tw: f32 = @floatFromInt(tex.width);
+    const th: f32 = @floatFromInt(tex.height);
+    var tx: u32 = @intFromFloat(uu * (tw - 1.0));
+    var ty: u32 = @intFromFloat(vv * (th - 1.0));
+    if (tx >= tex.width) tx = tex.width - 1;
+    if (ty >= tex.height) ty = tex.height - 1;
+    return tex.pixels[ty * tex.width + tx];
+}
+
+pub fn triangleTextured(fb: *Framebuffer, a: TexVert, b: TexVert, c: TexVert,  tex: image.Image(.rgb)) void {
+    const area = edge(a.x, a.y, b.x, b.y, c.x, c.y);
+    if (area == 0) return;
+
+    const fw: i32 = @intCast(fb.width());
+    const fh: i32 = @intCast(fb.height());
+    var min_x: i32 = @intFromFloat(@floor(@min(a.x, @min(b.x, c.x))));
+    var max_x: i32 = @intFromFloat(@ceil(@max(a.x, @max(b.x, c.x))));
+    var min_y: i32 = @intFromFloat(@floor(@min(a.y, @min(b.y, c.y))));
+    var max_y: i32 = @intFromFloat(@ceil(@max(a.y, @max(b.y, c.y))));
+    min_x = @max(min_x, 0);
+    min_y = @max(min_y, 0);
+    max_x = @min(max_x, fw - 1);
+    max_y = @min(max_y, fh - 1);
+
+    var y: i32 = min_y;
+    while (y <= max_y) : (y += 1) {
+        var x: i32 = min_x;
+        while (x <= max_x) : (x += 1) {
+            const px = @as(f32, @floatFromInt(x)) + 0.5;
+            const py = @as(f32, @floatFromInt(y)) + 0.5;
+
+            const w0 = edge(b.x, b.y, c.x, c.y, px, py) / area;
+            const w1 = edge(c.x, c.y, a.x, a.y, px, py) / area;
+            const w2 = edge(a.x, a.y, b.x, b.y, px, py) / area;
+            if (w0 < 0 or w1 < 0 or w2 < 0) continue;
+
+            const z = w0 * a.z + w1 * b.z + w2 * c.z;
+            const idx = @as(usize, @intCast(y)) * @as(usize, fb.width()) + @as(usize, @intCast(x));
+            if (z >= fb.depth[idx]) continue;
+
+            const iw = w0 * a.inv_w + w1 * b.inv_w + w2 * c.inv_w;
+            const u = (w0 * a.u * a.inv_w + w1 * b.u * b.inv_w + w2 * c.u * c.inv_w) / iw;
+            const v = (w0 * a.v * a.inv_w + w1 * b.v * b.inv_w + w2 * c.v * c.inv_w) / iw;
+
+            fb.depth[idx] = z;
+            fb.setPixel(x, y, sample(tex, u, v));
+        }
+    }
+} 
+
 test "line draws both endpoints" {
-    const std = @import("std");
     var fb = try Framebuffer.init(std.testing.allocator, 16, 16);
     defer fb.deinit();
     fb.clear(.{ .r = 0, .g = 0, .b = 0 });
@@ -83,7 +146,6 @@ test "line draws both endpoints" {
 }
 
 test "triangle fills interior and respects depth" {
-    const std = @import("std");
     var fb = try Framebuffer.init(std.testing.allocator, 8, 8);
     defer fb.deinit();
     fb.clear(.{ .r = 0, .g = 0, .b = 0 });
@@ -94,4 +156,12 @@ test "triangle fills interior and respects depth" {
     triangle(&fb, .{ .x = 1, .y = 1, .z = 0.5 }, .{ .x = 6, .y = 1, .z = 0.5 }, .{ .x = 1, .y = 6, .z = 0.5 }, .{ .r = 0, .g = 0, .b = 255 });
     try std.testing.expectEqual(@as(u8, 255), fb.color.at(2, 2).r);
     try std.testing.expectEqual(@as(u8, 0), fb.color.at(2, 2).b);
+}
+
+test "sample reads texel" {
+    var tex = try image.Image(.rgb).init(std.testing.allocator, 2, 2);
+    tex.at(0, 0).* = .{ .r = 10, .g = 0, .b = 0 };
+    tex.at(1, 1).* = .{ .r = 40, .g = 0, .b = 0 };
+    try std.testing.expectEqual(@as(u8, 10), sample(tex, 0.0, 0.0).r);
+    try std.testing.expectEqual(@as(u8, 40), sample(tex, 1.0, 1.0).r);
 }
