@@ -27,6 +27,36 @@ fn makeChecker(allocator: std.mem.Allocator, size: u32, cells: u32) !image.Image
     return tex;
 }
 
+fn loadQoiRgb(io: std.Io, allocator: std.mem.Allocator, path: []const u8) !image.Image(.rgb) {
+    const file = try std.Io.Dir.cwd().openFile(io, path, .{});
+    defer file.close(io);
+
+    const size: usize = @intCast(try file.length(io));
+    const data = try allocator.alloc(u8, size);
+    defer allocator.free(data);
+    _ = try file.readPositionalAll(io, data, 0);
+
+    var rgba = try image.decodeQoi(allocator, data);
+    defer rgba.deinit();
+
+    var rgb = try image.Image(.rgb).init(allocator, rgba.width, rgba.height);
+    errdefer rgb.deinit();
+    for (rgba.pixels, 0..) |px, i| {
+        rgb.pixels[i] = .{ .r = px.r, .g = px.g, .b = px.b };
+    }
+    return rgb;
+}
+
+fn loadTexture(io: std.Io, allocator: std.mem.Allocator, path: ?[]const u8) !image.Image(.rgb) {
+    if (path) |p| {
+        return loadQoiRgb(io, allocator, p) catch |err| {
+            std.debug.print("failed to load {s}: {any}; using checker\n", .{ p, err });
+            return makeChecker(allocator, 256, 8);
+        };
+    }
+    return makeChecker(allocator, 256, 8);
+}
+
 fn renderCube(fb: *Framebuffer, tex: image.Image(.rgb), angle_x: f32, angle_y: f32) void {
     fb.clear(raster.rgb(15, 15, 25));
 
@@ -98,7 +128,9 @@ fn renderCube(fb: *Framebuffer, tex: image.Image(.rgb), angle_x: f32, angle_y: f
 }
 
 pub fn main(init: std.process.Init) !void {
+    const io = init.io;
     const gpa = init.gpa;
+    const args = try init.minimal.args.toSlice(init.arena.allocator());
 
     const width: u32 = 640;
     const height: u32 = 480;
@@ -106,7 +138,8 @@ pub fn main(init: std.process.Init) !void {
     var fb = try Framebuffer.init(gpa, width, height);
     defer fb.deinit();
 
-    var tex = try makeChecker(gpa, 256, 8);
+    const tex_path: ?[]const u8 = if (args.len >= 2) args[1] else null;
+    var tex = try loadTexture(io, gpa, tex_path);
     defer tex.deinit();
 
     var win = try window_mod.Window.init("raster software renderer", width, height);
