@@ -10,6 +10,9 @@
 ### Phase 3: Triangle
 ![Triangle](./samples/triangle.png)
 
+### Phase 4: Texture
+![Texture](./samples/texture.png)
+
 ## Execute
 
 ```sh
